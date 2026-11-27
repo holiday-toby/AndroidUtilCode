@@ -10,17 +10,21 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.provider.Settings;
-import android.support.annotation.RequiresApi;
-import android.support.annotation.RequiresPermission;
 import android.telephony.TelephonyManager;
 import android.text.TextUtils;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.Enumeration;
 import java.util.UUID;
+
+import androidx.annotation.RequiresApi;
+import androidx.annotation.RequiresPermission;
 
 import static android.Manifest.permission.ACCESS_WIFI_STATE;
 import static android.Manifest.permission.CHANGE_WIFI_STATE;
@@ -113,10 +117,10 @@ public final class DeviceUtils {
      *
      * @return the MAC address
      */
-    @RequiresPermission(allOf = {ACCESS_WIFI_STATE, INTERNET, CHANGE_WIFI_STATE})
+    @RequiresPermission(allOf = {ACCESS_WIFI_STATE, CHANGE_WIFI_STATE})
     public static String getMacAddress() {
         String macAddress = getMacAddress((String[]) null);
-        if (!macAddress.equals("") || getWifiEnabled()) return macAddress;
+        if (!TextUtils.isEmpty(macAddress) || getWifiEnabled()) return macAddress;
         setWifiEnabled(true);
         setWifiEnabled(false);
         return getMacAddress((String[]) null);
@@ -151,7 +155,7 @@ public final class DeviceUtils {
      *
      * @return the MAC address
      */
-    @RequiresPermission(allOf = {ACCESS_WIFI_STATE, INTERNET})
+    @RequiresPermission(allOf = {ACCESS_WIFI_STATE})
     public static String getMacAddress(final String... excepts) {
         String macAddress = getMacAddressByNetworkInterface();
         if (isAddressNotInExcepts(macAddress, excepts)) {
@@ -173,25 +177,37 @@ public final class DeviceUtils {
     }
 
     private static boolean isAddressNotInExcepts(final String address, final String... excepts) {
+        if (TextUtils.isEmpty(address)) {
+            return false;
+        }
+        if ("02:00:00:00:00:00".equals(address)) {
+            return false;
+        }
         if (excepts == null || excepts.length == 0) {
-            return !"02:00:00:00:00:00".equals(address);
+            return true;
         }
         for (String filter : excepts) {
-            if (address.equals(filter)) {
+            if (filter != null && filter.equals(address)) {
                 return false;
             }
         }
         return true;
     }
 
-    @SuppressLint({"MissingPermission", "HardwareIds"})
+    @RequiresPermission(ACCESS_WIFI_STATE)
     private static String getMacAddressByWifiInfo() {
         try {
             final WifiManager wifi = (WifiManager) Utils.getApp()
                     .getApplicationContext().getSystemService(WIFI_SERVICE);
             if (wifi != null) {
                 final WifiInfo info = wifi.getConnectionInfo();
-                if (info != null) return info.getMacAddress();
+                if (info != null) {
+                    @SuppressLint("HardwareIds")
+                    String macAddress = info.getMacAddress();
+                    if (!TextUtils.isEmpty(macAddress)) {
+                        return macAddress;
+                    }
+                }
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -369,11 +385,61 @@ public final class DeviceUtils {
         intent.setAction(Intent.ACTION_DIAL);
         boolean checkDial = intent.resolveActivity(Utils.getApp().getPackageManager()) == null;
         if (checkDial) return true;
+        if (isEmulatorByCpu()) return true;
 
 //        boolean checkDebuggerConnected = Debug.isDebuggerConnected();
 //        if (checkDebuggerConnected) return true;
 
         return false;
+    }
+
+    /**
+     * Returns whether is emulator by check cpu info.
+     * by function of {@link #readCpuInfo}, obtain the device cpu information.
+     * then compare whether it is intel or amd (because intel and amd are generally not mobile phone cpu), to determine whether it is a real mobile phone
+     *
+     * @return {@code true}: yes<br>{@code false}: no
+     */
+    private static boolean isEmulatorByCpu() {
+        String cpuInfo = readCpuInfo();
+        return cpuInfo.contains("intel") || cpuInfo.contains("amd");
+    }
+
+    /**
+     * Return Cpu information
+     *
+     * @return Cpu info
+     */
+    private static String readCpuInfo() {
+        String result = "";
+        try {
+            String[] args = {"/system/bin/cat", "/proc/cpuinfo"};
+            ProcessBuilder cmd = new ProcessBuilder(args);
+            Process process = cmd.start();
+            StringBuilder sb = new StringBuilder();
+            String readLine;
+            BufferedReader responseReader = new BufferedReader(new InputStreamReader(process.getInputStream(), "utf-8"));
+            while ((readLine = responseReader.readLine()) != null) {
+                sb.append(readLine);
+            }
+            responseReader.close();
+            result = sb.toString().toLowerCase();
+        } catch (IOException ignored) {
+        }
+        return result;
+    }
+
+    /**
+     * Whether user has enabled development settings.
+     *
+     * @return whether user has enabled development settings.
+     */
+    @RequiresApi(api = Build.VERSION_CODES.JELLY_BEAN_MR1)
+    public static boolean isDevelopmentSettingsEnabled() {
+        return Settings.Global.getInt(
+                Utils.getApp().getContentResolver(),
+                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0
+        ) > 0;
     }
 
 
@@ -388,7 +454,6 @@ public final class DeviceUtils {
      *
      * @return the unique device id
      */
-    @SuppressLint({"MissingPermission", "HardwareIds"})
     public static String getUniqueDeviceId() {
         return getUniqueDeviceId("", true);
     }
@@ -402,7 +467,6 @@ public final class DeviceUtils {
      * @param prefix The prefix of the unique device id.
      * @return the unique device id
      */
-    @SuppressLint({"MissingPermission", "HardwareIds"})
     public static String getUniqueDeviceId(String prefix) {
         return getUniqueDeviceId(prefix, true);
     }
@@ -416,7 +480,6 @@ public final class DeviceUtils {
      * @param useCache True to use cache, false otherwise.
      * @return the unique device id
      */
-    @SuppressLint({"MissingPermission", "HardwareIds"})
     public static String getUniqueDeviceId(boolean useCache) {
         return getUniqueDeviceId("", useCache);
     }
@@ -431,7 +494,6 @@ public final class DeviceUtils {
      * @param useCache True to use cache, false otherwise.
      * @return the unique device id
      */
-    @SuppressLint({"MissingPermission", "HardwareIds"})
     public static String getUniqueDeviceId(String prefix, boolean useCache) {
         if (!useCache) {
             return getUniqueDeviceIdReal(prefix);
@@ -462,7 +524,7 @@ public final class DeviceUtils {
         return saveUdid(prefix + 9, "");
     }
 
-    @SuppressLint({"MissingPermission", "HardwareIds"})
+    @RequiresPermission(allOf = {ACCESS_WIFI_STATE, INTERNET, CHANGE_WIFI_STATE})
     public static boolean isSameDevice(final String uniqueDeviceId) {
         // {prefix}{type}{32id}
         if (TextUtils.isEmpty(uniqueDeviceId) && uniqueDeviceId.length() < 33) return false;
